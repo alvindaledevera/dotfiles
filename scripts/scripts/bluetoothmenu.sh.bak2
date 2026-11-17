@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+
+TIMEOUT=5
+CACHE="/tmp/bt_devices"
+
+# Close wofi if already open
+if pgrep -x wofi >/dev/null; then
+    killall wofi
+    exit 0
+fi
+
+# --- Check / enable bluetooth ---
+state=$(bluetoothctl show | awk '/PowerState/ {print $2}')
+
+case "$state" in
+    off)
+        bluetoothctl power on >/dev/null
+        ;;
+    off-blocked)
+        rfkill unblock bluetooth
+        for ((i=1; i<=TIMEOUT; i++)); do
+            new_state=$(bluetoothctl show | awk '/PowerState/ {print $2}')
+            [[ "$new_state" == "on" ]] && break
+            sleep 1
+        done
+        [[ "$new_state" != "on" ]] && exit 1
+        ;;
+esac
+
+# --- Scan devices ---
+# Gamitin ang --timeout flag ng bluetoothctl para sa scanning
+bluetoothctl --timeout "$TIMEOUT" scan on >/dev/null
+
+# --- Collect discovered + paired devices ---
+bluetoothctl devices | sed 's/^Device //' > "$CACHE"
+
+[[ ! -s "$CACHE" ]] && exit 1
+
+# --- Wofi menu ---
+choice=$(wofi --dmenu --prompt "Bluetooth" < "$CACHE")
+
+[[ -z "$choice" ]] && exit 0
+
+ADDRESS=$(echo "$choice" | awk '{print $1}')
+
+# --- Check connection state ---
+info=$(bluetoothctl info "$ADDRESS")
+connected=$(echo "$info" | awk '/Connected:/ {print $2}')
+paired=$(echo "$info" | awk '/Paired:/ {print $2}')
+
+# Already connected -> disconnect
+if [[ "$connected" == "yes" ]]; then
+    bluetoothctl disconnect "$ADDRESS"
+    exit 0
+fi
+
+# Pair and trust if needed (dinagdagan ang timeout dahil madalas matagal mag-pair ang headphones)
+if [[ "$paired" == "no" ]]; then
+    timeout 15 bluetoothctl pair "$ADDRESS" || exit 1
+    bluetoothctl trust "$ADDRESS"
+fi
+
+# Connect (dinagdagan din ang timeout para makapag-handshaking ang audio profile)
+timeout 10 bluetoothctl connect "$ADDRESS"
+
