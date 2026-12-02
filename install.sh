@@ -40,6 +40,7 @@ done
 
 # power menu
 chmod +x ~/scripts/*
+chmod +x ~/dotfiles/scripts/scripts/*
 echo "scripts folder is now executable"
 
 #copy Pictures
